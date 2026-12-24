@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 本地配置：含登录 Cookie，绝对不能提交
+.exam_config.json
+*.cx_config.json
+ziliao_config.json
+*cookie*.txt
+
+# 程序运行产物
+exam_crash.log
+last_export_log.txt
+导出试题/
+downloads/
+*.part
+
+# 打包产物
+build/
+dist/
+*.spec
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

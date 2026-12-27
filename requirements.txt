@@ -4,4 +4,3 @@ lxml>=4.9
 openpyxl>=3.1
 python-docx>=1.1
 Pillow>=10
-browser-cookie3>=0.19

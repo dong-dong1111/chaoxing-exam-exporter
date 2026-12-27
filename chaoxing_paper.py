@@ -9,12 +9,9 @@
   python chaoxing_paper.py "<页面网址>" [-o 输出目录] [--cookie "..."]
 """
 import html
-import json
 import os
 import re
-import shutil
 import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -28,58 +25,9 @@ UA = (
 
 
 # ============================================================ Cookie / 请求
-def config_dirs():
-    """可能存放 Cookie 配置的目录（脚本目录 + 用户主目录）。"""
-    dirs = [Path(__file__).resolve().parent, Path.cwd(), Path.home()]
-    return dirs
-
-
-def cookie_from_config():
-    for d in config_dirs():
-        for name in (".cx_config.json", "ziliao_config.json"):
-            p = d / name
-            try:
-                if p.exists() and p.is_file():
-                    data = json.loads(p.read_text(encoding="utf-8"))
-                    ck = data.get("cookie", "") if isinstance(data, dict) else ""
-                    if ck:
-                        return ck
-            except Exception:
-                pass
-    return ""
-
-
-def cookie_from_browser():
-    """从 Edge / Chrome 读取 chaoxing.com 的 Cookie（复制数据库副本，避开浏览器锁定）。"""
-    try:
-        import browser_cookie3
-    except Exception:
-        return ""
-    local = os.environ.get("LOCALAPPDATA", "")
-    candidates = [
-        (browser_cookie3.edge, os.path.join(local, r"Microsoft\Edge\User Data\Default\Network\Cookies")),
-        (browser_cookie3.chrome, os.path.join(local, r"Google\Chrome\User Data\Default\Network\Cookies")),
-    ]
-    for fn, db in candidates:
-        if not db or not os.path.exists(db):
-            continue
-        tmp = tempfile.mkdtemp(prefix="ck_")
-        try:
-            dst = os.path.join(tmp, "Cookies")
-            shutil.copy2(db, dst)
-            cj = fn(cookie_file=dst, domain_name="chaoxing.com")
-            ck = "; ".join(f"{c.name}={c.value}" for c in cj)
-            if ck:
-                return ck
-        except Exception:
-            pass
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-    return ""
-
-
 def resolve_cookie(arg=""):
-    return arg or cookie_from_config() or cookie_from_browser() or ""
+    """仅使用手动提供的 Cookie（界面输入或 --cookie），不再自动读取浏览器/本机配置。"""
+    return (arg or "").strip()
 
 
 def make_session(cookie_str):
@@ -632,6 +580,8 @@ def run(url, cookie="", out_dir=None, want_xlsx=True, want_docx=True, log=print)
     base_dir.mkdir(parents=True, exist_ok=True)
 
     ck = resolve_cookie(cookie)
+    if not ck:
+        log("[i] 未填写 Cookie，将按匿名访问；若跳转登录页请填入浏览器 Cookie")
     sess = make_session(ck)
     log(f"[i] 正在获取页面：{url[:110]}…")
     r = fetch_page(sess, url)
@@ -691,7 +641,7 @@ def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description="学习通试题导出（支持「考试详情」和「作业详情」页面）")
     ap.add_argument("url", nargs="?", default="", help="考试详情或作业详情页面网址")
-    ap.add_argument("--cookie", default="", help="学习通 Cookie（默认自动读取配置/浏览器）")
+    ap.add_argument("--cookie", default="", help="学习通 Cookie（手动粘贴，必填）")
     ap.add_argument("-o", "--out", default="", help="输出目录")
     ap.add_argument("--no-xlsx", action="store_true")
     ap.add_argument("--no-docx", action="store_true")

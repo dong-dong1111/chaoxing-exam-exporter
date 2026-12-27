@@ -12,10 +12,8 @@ import contextlib
 import json
 import os
 import queue
-import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 # 打包成 exe 后 __file__ 指向临时目录，配置/输出目录应跟随 exe
@@ -106,11 +104,11 @@ class App:
         self.var_show = tk.BooleanVar(value=False)
         ttk.Checkbutton(ck, text="显示", variable=self.var_show,
                         command=self.toggle_cookie).pack(side="left")
-        ttk.Button(ck, text="从浏览器读取", command=self.read_browser).pack(side="left", padx=4)
+        ttk.Button(ck, text="粘贴", command=self.paste_cookie).pack(side="left", padx=4)
 
         ttk.Label(frm, foreground="#666", wraplength=800,
-                  text="Cookie 可留空：点「从浏览器读取」自动获取（读取时需临时关闭 Edge/Chrome）；"
-                       "也可在浏览器按 F12 复制 Cookie 粘贴，只保存在本机").pack(anchor="w", padx=10)
+                  text="Cookie 需手动填写：浏览器按 F12 → 网络(Network) → 刷新页面 → 点任一请求 → "
+                       "复制请求头里 Cookie 的整段值，粘贴到此处（只保存在本机，不会上传）").pack(anchor="w", padx=10)
 
         # ---- 输出选项 ----
         od = ttk.Frame(frm)
@@ -235,68 +233,20 @@ class App:
     def put(self, s):
         self.q.put(s if s.endswith("\n") else s + "\n")
 
-    # ---------- 浏览器 Cookie ----------
-    @staticmethod
-    def close_browsers():
-        for img in ("msedge.exe", "chrome.exe"):
-            try:
-                subprocess.run(["taskkill", "/F", "/T", "/IM", img],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            except Exception:
-                pass
-
-    def _set_cookie(self, ck):
-        self.root.after(0, lambda: self.var_cookie.set(ck))
-        self.root.after(0, lambda: self.append_log("[✔] 已读取浏览器 Cookie，可直接开始导出\n"))
-        self.root.after(0, lambda: self.var_status.set("Cookie 已就绪"))
-
-    def read_browser(self):
-        self.append_log("\n[i] 正在尝试读取浏览器里的学习通登录态…\n")
-        self.var_status.set("读取 Cookie 中…")
-
-        def job():
-            import chaoxing_paper as cx
-            ck = cx.cookie_from_browser()
-            if ck:
-                self._set_cookie(ck)
-            else:
-                self.root.after(0, self._offer_close_browser)
-
-        threading.Thread(target=job, daemon=True).start()
-
-    def _offer_close_browser(self):
-        if self.worker and self.worker.is_alive():
+    # ---------- 手动 Cookie ----------
+    def paste_cookie(self):
+        try:
+            s = self.root.clipboard_get().strip()
+        except Exception:
+            s = ""
+        if not s:
+            self.tk.messagebox.showinfo("提示", "剪贴板为空，请先在浏览器 F12 → 网络 → 复制 Cookie 请求头的值。")
             return
-        yes = self.tk.messagebox.askyesno(
-            "需要关闭浏览器",
-            "没读到 Cookie：Edge / Chrome 正在运行，Windows 会把 Cookie 数据库锁住。\n\n"
-            "是否自动关闭 Edge / Chrome 后再读取一次？\n"
-            "（未提交的网页内容请先保存；重新打开浏览器后标签页通常会自动恢复）")
-        if not yes:
-            self.append_log("[i] 已取消。也可以手动粘贴 Cookie：浏览器按 F12 → 网络(Network) → "
-                            "刷新页面 → 点任一请求 → 复制 Cookie 请求头的值，粘贴到上面输入框。\n")
-            return
-        self.append_log("[i] 正在关闭 Edge / Chrome …\n")
-        self.var_status.set("关闭浏览器中…")
-
-        def job():
-            import chaoxing_paper as cx
-            self.close_browsers()
-            ck = ""
-            for _ in range(14):
-                time.sleep(0.5)
-                ck = cx.cookie_from_browser()
-                if ck:
-                    break
-            if ck:
-                self._set_cookie(ck)
-            else:
-                self.root.after(0, lambda: self.append_log(
-                    "[✘] 仍然读取失败，请手动粘贴 Cookie（F12 → 网络 → 复制 Cookie 请求头的值）\n"))
-                self.root.after(0, lambda: self.var_status.set("需要手动填 Cookie"))
-
-        threading.Thread(target=job, daemon=True).start()
+        # 若复制的是整行请求头（如 "Cookie: xxx"），只取冒号后的值
+        if s.lower().startswith("cookie:"):
+            s = s.split(":", 1)[1].strip()
+        self.var_cookie.set(s)
+        self.append_log("[i] 已从剪贴板填入 Cookie\n")
 
     # ---------- 任务 ----------
     def start(self):
@@ -311,6 +261,14 @@ class App:
             return
         out = self.var_out.get().strip() or str(DEFAULT_OUT)
         cookie = self.var_cookie.get().strip()
+        if cookie.lower().startswith("cookie:"):
+            cookie = cookie.split(":", 1)[1].strip()
+            self.var_cookie.set(cookie)
+        if not cookie:
+            self.tk.messagebox.showwarning(
+                "提示", "请先填写 Cookie（浏览器 F12 → 网络 → 刷新页面 → 点任一请求 → "
+                        "复制请求头里 Cookie 的值，粘贴到 Cookie 输入框）")
+            return
         want_xlsx = bool(self.var_xlsx.get())
         want_docx = bool(self.var_docx.get())
         if not (want_xlsx or want_docx):
@@ -345,7 +303,7 @@ class App:
             self.root.after(0, lambda: self.tk.messagebox.showerror(
                 "导出失败", f"{type(e).__name__}: {e}\n\n请确认：\n"
                              "1) 网址是「考试详情」或「作业详情」页面\n"
-                             "2) Cookie 有效（可点「从浏览器读取」）\n"
+                             "2) Cookie 有效（F12 重新复制粘贴）\n"
                              "3) 页面里确实有题目"))
         finally:
             self.root.after(0, lambda: self.btn_start.config(state="normal"))
